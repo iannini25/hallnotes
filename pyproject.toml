@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hallnotes"
-version = "0.4.0"
+version = "0.5.0"
 description = "Clean up and master live acoustic recordings in a local web app, with data-based recommendations."
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -38,4 +38,4 @@ hallnotes = "hallnotes.cli:main"
 include = ["hallnotes*"]
 
 [tool.setuptools.package-data]
-hallnotes = ["web/static/*", "web/static/fonts/*"]
+hallnotes = ["web/static/*", "web/static/fonts/*", "web/static/guide/*"]

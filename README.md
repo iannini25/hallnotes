@@ -18,7 +18,7 @@ same moment from the finished master, and each *before* is level-matched to it.
 ## Quick start
 
 You need **Python 3.10 or newer** and **[ffmpeg](https://ffmpeg.org)** on your PATH. Hallnotes is developed
-and tested on macOS; Linux should work, and Windows is untested.
+on macOS, and CI tests Linux (Python 3.10 and 3.13) and Windows (Python 3.13).
 
 On macOS, the built-in `python3` is 3.9, which is too old. Install both with [Homebrew](https://brew.sh):
 
@@ -41,7 +41,9 @@ hallnotes serve --root ~/Music/recordings
 Your browser opens at http://127.0.0.1:8765. The server listens only on your own machine and only reads
 and writes inside the `--root` folder. To update later, run `git pull`, then `pip install .` again.
 
-In the app:
+In the app, a strip at the top lists the five steps (analyze, check the start and end, fix noises, preview, export);
+click one to go there, or **Hide** it for good. **Help** opens a guide for people new to mastering: the steps with
+pictures, what to listen for, what to try when something sounds wrong, and what the terms mean. In more detail:
 
 1. Choose a recording from the list and click **Analyze**.
 2. Read the **Recommendations**. **Check first** lists problems in the file; **Suggested settings** are
@@ -49,10 +51,13 @@ In the app:
    the music starts and ends and the applause starts, applied only when you choose; **Notes** explain what
    was measured. If you change a value yourself (in Settings, with a marker, or by loading a variant's
    settings), its card shows your value next to the suggested one, with **Use suggested** to switch back.
+   **Whole original recording**, under **Variants**, plays all of it as it is.
 3. Check the **Noises** tab: **Play** a candidate to hear 3 seconds at master level, and choose a preset
    from **repair as…** for the ones you want removed.
-4. Check where the music starts and ends and where the applause starts. Zoom in until you can see the
-   moment (the time under the mouse is shown), or click there, **Play original**, and pause on what you hear.
+4. Check where the music starts and ends and where the applause starts. The cards under **Detected times to
+   check** have buttons that play a few seconds around each time; click **Apply** if it's right. To set one
+   yourself, zoom in until you can see the moment (the time under the mouse is shown), or click there,
+   **Play original**, and pause on what you hear.
    Then click **Music start**, **Music end** or **Applause duck start** (keys S, E, D): each is set at the
    playhead, or at the selection if nothing is playing.
 5. Select a passage on the waveform and click **Render preview of selection**. Change a setting and render
@@ -93,7 +98,8 @@ replaces in `hallnotes/<recording>/history/` (the last 30), so a save you regret
 one back. Variants are never overwritten either: each new one gets the next free letter. The Analyze button
 reads **Open project** for recordings that already have one, and the list marks them.
 
-To begin again from the recommendations, click **Start fresh** in the Finish panel. The project moves to
+To begin again, click **Start fresh** in the Finish panel. The recording is analyzed again and gets new
+recommendations, based on your current defaults. The old project moves to
 `history/` as `archived-…`, where it is kept for good, and its preview variants are deleted. Exports stay
 where they are.
 
@@ -141,7 +147,7 @@ depends on other Homebrew libraries and won't work inside the app. `python tools
 checks that an ffmpeg measures loudness exactly like the reference build, so masters come out the same. To try
 the window without building, run `python -m hallnotes.desktop`.
 
-To release, push a version tag (`git push origin v0.4.0`): [.github/workflows/release.yml](.github/workflows/release.yml)
+To release, push a version tag (`git push origin v0.5.0`): [.github/workflows/release.yml](.github/workflows/release.yml)
 runs the tests on both processors, builds both DMGs, signs and notarizes them (with the repository's signing
 secrets; see the top of the workflow), checks that the signed app runs (`Hallnotes --self-test`) and attaches the
 DMGs to the tag's release, with the ffmpeg and LAME sources. A build you make yourself is signed ad hoc unless you
@@ -282,7 +288,7 @@ is in an iCloud-synced folder. If you keep the venv outside the repo, activate i
 
 ## Status
 
-Early (0.4). The DSP has been used on real concert masters; the app around it is new. See
+Early (0.5). The DSP has been used on real concert masters; the app around it is new. See
 [ROADMAP.md](ROADMAP.md) for what's planned.
 
 ## Contributing

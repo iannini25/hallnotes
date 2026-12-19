@@ -557,11 +557,39 @@ def test_remove_variants_only_touches_this_recordings_variants(raw):
     assert outside.is_file() and Path(raw).is_file()
 
 
-def test_compare_profiles_round_trip(raw):
+def test_compare_profiles_round_trip(tmp_path):
     """compare_profiles saved in a project is preserved on reload."""
     from hallnotes import project
-    proj = project.new(raw)
+    src = tmp_path / "piece-RAW.wav"
+    src.write_bytes(b"")
+    proj = project.new(src)
     proj["compare_profiles"] = ["custom", "defaults", "warm"]
-    project.save(raw, proj)
-    loaded = project.load(raw)
+    project.save(src, proj)
+    loaded = project.load(src)
     assert loaded["compare_profiles"] == ["custom", "defaults", "warm"]
+
+
+def test_hidden_steps_are_remembered(own_prefs_file):
+    """Kept in a file, not the browser: the Mac app's port changes at each launch. A damaged file isn't fatal."""
+    from fastapi.testclient import TestClient
+    from hallnotes import server
+    client = TestClient(server.app, base_url="http://127.0.0.1")
+    ui = lambda: client.get("/api/info").json()["ui"]
+    assert ui() == {"hide_steps": False}
+    assert client.put("/api/ui", json={"hide_steps": True}).json() == {"hide_steps": True}
+    assert ui() == {"hide_steps": True}
+    assert not own_prefs_file.exists()                                  # the preferences aren't touched
+    own_prefs_file.with_name("interface.json").write_text("[broken")
+    assert ui() == {"hide_steps": False}
+
+
+def test_guide_is_served_with_its_pictures():
+    import re
+    from fastapi.testclient import TestClient
+    from hallnotes import server
+    client = TestClient(server.app, base_url="http://127.0.0.1")
+    page = client.get("/guide.html").text
+    pictures = re.findall(r'<img [^>]*src="([^"]+)"', page)
+    assert pictures and all(client.get("/" + p).status_code == 200 for p in pictures)
+    ids = set(re.findall(r'id="([^"]+)"', page))
+    assert set(re.findall(r'href="#([^"]+)"', page)) <= ids
