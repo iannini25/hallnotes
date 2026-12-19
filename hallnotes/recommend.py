@@ -9,6 +9,7 @@ preferences dict (DEFAULT_PREFS, overridable by a JSON file), so the rules encod
 and the preferences encode *taste*.
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -103,6 +104,9 @@ def user_prefs_path():
     """Where the Preferences dialog saves: shared by the Mac app and `hallnotes serve` (unless --prefs names another)."""
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / "Hallnotes" / "preferences.json"
+    if sys.platform == "win32":
+        base = os.environ.get("APPDATA")
+        return (Path(base) if base else Path.home() / "AppData" / "Roaming") / "Hallnotes" / "preferences.json"
     return Path.home() / ".config" / "hallnotes" / "preferences.json"
 
 
@@ -150,6 +154,24 @@ def save_prefs(values, path):
     clean = check_prefs(values)
     _write_json(p, {k: v for k, v in clean.items() if v != DEFAULT_PREFS.get(k)})
     return load_prefs(p)
+
+
+UI_DEFAULTS = {"hide_steps": False}
+
+
+def load_ui(path):
+    """What the interface remembers for every recording. A missing or damaged file gives the defaults."""
+    try:
+        d = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        d = {}
+    d = d if isinstance(d, dict) else {}
+    return {k: d[k] if isinstance(d.get(k), bool) else v for k, v in UI_DEFAULTS.items()}
+
+
+def save_ui(values, path):
+    _write_json(Path(path), values)
+    return load_ui(path)
 
 
 def ts(t):
