@@ -2,7 +2,13 @@
 
 Want to help with something here? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## 0.4 (this version)
+## 0.5 (this version)
+- [x] For people new to mastering: the five steps at the top, a first screen that says how to start, a guide in the
+      app (Help), and a colour key with only what's on the waveform
+- [x] The whole original is ready to play when a recording opens, and has its own row under Variants
+- [x] Detected times can be played from their cards
+
+## 0.4
 - [x] Sound profiles per piece: My defaults, built-in presets, your own profiles and Custom, with Compare profiles
 - [x] Preferences edited in the app
 - [x] An app icon: the tab icon's bronze Georgia H on the app's dark tile (tools/make_icon.py)

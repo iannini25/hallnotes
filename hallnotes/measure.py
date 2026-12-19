@@ -35,6 +35,9 @@ def require_ffmpeg():
         found = os.path.isfile(exe)
     else:
         found = shutil.which(exe) is not None
+    if not found and os.environ.get("HALLNOTES_FFMPEG"):
+        raise RuntimeError(f"HALLNOTES_FFMPEG is set to {exe}, but there is no ffmpeg there. Correct it, or unset it to "
+                           "use the ffmpeg on your PATH.")
     if not found:
         raise RuntimeError(
             "ffmpeg was not found on your PATH. Hallnotes needs ffmpeg for loudness measurement and MP3 export.\n"

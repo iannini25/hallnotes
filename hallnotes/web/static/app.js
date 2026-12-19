@@ -12,6 +12,7 @@ const S = {
   exports: [],     // export history, kept in the project file
   project: null,   // what the project file had when opened (created time etc.)
   projectFile: null, savedAt: null, dirty: false,
+  compareProfiles: null,   // null: all profiles; string[]: saved subset of profile IDs for Compare profiles
   defaults: {},    // pipeline defaults, from /api/info
 };
 
@@ -77,14 +78,18 @@ async function init() {
   S.prefs = await api("/api/prefs");   // {prefs, defaults, path, presets}: the Preferences dialog and Sound preset
   HELP["Profile"] = HELP["Profile"].replace("PRESET_ABOUTS",
     presetList().filter(([, p]) => p.builtin).map(([, p]) => `${p.label}: ${p.about}`).join("\n\n"));
+  S.ui = info.ui || {};
+  $("#btn-help").onclick = () => openHelp();
+  renderSteps();
   const f = await api("/api/files");
   const sel = $("#file");
   sel.innerHTML = "";
   S.root = f.root;
-  sel.append(h("option", { value: "" }, `— ${f.files.length} recordings in ${f.root} —`));
+  sel.append(h("option", { value: "" }, `— ${f.files.length} recording${f.files.length === 1 ? "" : "s"} in ${f.root} —`));
   S.withProject = new Set(f.projects || []);
   for (const p of f.files) sel.append(h("option", { value: p }, S.withProject.has(p) ? `${p}  (project)` : p));
   sel.onchange = analyzeLabel; analyzeLabel();
+  renderWelcome(f.files.length);
   document.querySelectorAll(".tabs button").forEach((b) => b.onclick = () => showTab(b.dataset.tab));
   $("#analyze").onclick = analyze;
   setupWave();
@@ -96,7 +101,7 @@ async function init() {
   $("#mk-duck").onclick = () => markAt("duck");
   $("#btn-noise").onclick = () => { S.cfg.noise_region = S.sel.map(r2); refresh(); };
   $("#btn-repair").onclick = () => { addRepair(S.sel[0], S.sel[1], "burst"); showTab("repairs"); };
-  $("#btn-compare").onclick = compareSets;
+  $("#btn-compare").onclick = openCompareDialog;
   $("#btn-zoomall").onclick = zoomAll;
   $("#btn-selall").onclick = selectAll;
   $("#btn-fresh").onclick = () => startFresh();
@@ -131,8 +136,9 @@ async function analyze() {
   await busy(opening ? "Opening the project (measuring the recording)…" : "Analyzing (loudness, structure, noises)…", async () => {
     const r = await api("/api/analyze", { path });
     S.path = path; S.a = r.analysis; S.recs = r.recommendations; S.applied = new Set(); S.prev = {};
+    showWork();   // before drawing: the waveform needs its width
     S.view = [0, S.a.duration]; S.sel = null; S.variants = []; S.excerpt = null; S.active = -1;
-    S.excerpts = []; S.exports = []; S.notNoise = []; S.project = r.project; S.projectFile = r.project_file; S.savedAt = null;
+    S.excerpts = []; S.exports = []; S.notNoise = []; S.project = r.project; S.projectFile = r.project_file; S.savedAt = null; S.compareProfiles = null;
     showFormats();   // all four, unless the project says otherwise
     const p = r.project;
     S.suggested = r.suggested;
@@ -147,6 +153,7 @@ async function analyze() {
       S.excerpts = (p.excerpts || []).map((ex) => ({ excerpt: inRec(ex.excerpt), items: ex.items.map(fromStored) }));
       S.exports = p.exports || [];
       S.notNoise = p.false_positives || [];
+      S.compareProfiles = Array.isArray(p.compare_profiles) ? p.compare_profiles.slice() : null;
       showFormats(p.export_formats);
       if (S.excerpts.length) showExcerpt(S.excerpts.length - 1);
       S.savedAt = p.imported_from ? null : p.modified;
@@ -159,6 +166,7 @@ async function analyze() {
     showTab(p && p.tab && document.getElementById("tab-" + p.tab) ? p.tab : "recs");   // a new piece starts on Recommendations
     S.savedPlace = p && !p.imported_from ? placeKey() : null; S.autosavePaused = false;
     markProject(path, !!(p && !p.imported_from));   // keep the list and button in step with the disk
+    loadOriginal();
     updateSel(); renderVariants(); renderProjectInfo(); renderExports();
   });
 }
@@ -204,9 +212,11 @@ function saveProject(quiet = false, force = false) {
 }
 function projectData() {
   keepOpening();
-  return { tab: S.tab, kept: S.kept, sound: S.sound, opening_times: S.openingKeep, created: S.project && S.project.created, settings: S.cfg, applied: [...S.applied], view: S.view,
+  const data = { tab: S.tab, kept: S.kept, sound: S.sound, opening_times: S.openingKeep, created: S.project && S.project.created, settings: S.cfg, applied: [...S.applied], view: S.view,
     selection: S.sel, excerpts: S.excerpts.map((ex) => ({ excerpt: ex.excerpt, items: ex.items.map(toStored) })),
     exports: S.exports, export_formats: chosenFormats(), false_positives: S.notNoise };
+  if (S.compareProfiles) data.compare_profiles = S.compareProfiles;
+  return data;
 }
 async function saveNow(quiet, force) {
   if (!S.path) return;
@@ -234,14 +244,14 @@ async function saveNow(quiet, force) {
   renderProjectInfo();
 }
 const defaultTitle = (path) => path.split("/").pop().replace(/\.[^.]+$/, "").replace(/[-_]RAW$/i, "");
-// Move the project (or imported 0.1 settings) aside and start a new project from the recommendations.
+// Move the project (or imported 0.1 settings) aside, analyze again and start a new project from the new recommendations.
 async function startFresh() {
   if (!S.path || !S.a) return false;
   const hasProject = S.project && !S.project.imported_from;
-  const msg = (hasProject ? "Move this project to its history folder and start a new one from the recommendations?"
-    : S.project && S.project.imported_from ? "Start a new project from the recommendations instead of the settings saved earlier?"
-    : "Start over from the recommendations?") +
-    "\n\nThe recording is analyzed again, your settings and applied recommendations are replaced, and the preview variants (A, B, C…) are deleted. Exports stay on disk" +
+  const msg = (hasProject ? "Move this project to its history folder and start a new one?"
+    : S.project && S.project.imported_from ? "Start a new project instead of using the settings saved earlier?"
+    : "Start over?") +
+    "\n\nThe recording is analyzed again and gets new recommendations, based on your current defaults. They replace this piece's settings, repairs and times. The preview variants (A, B, C…) are deleted. Exports stay on disk" +
     (hasProject ? ", and the old project file is kept in history." : ".");
   if (!confirm(msg)) return false;
   const pl = $("#player"); pl.pause(); pl.removeAttribute("src");   // stop playing a variant about to be deleted
@@ -255,7 +265,7 @@ async function startFresh() {
   if (S.project) return false;      // shouldn't happen: the project was just moved aside
   await saveProject(true);          // the new project replaces any 0.1 settings for good
   const gone = removed ? ` Deleted ${removed} preview file${removed === 1 ? "" : "s"}.` : "";
-  status((archived ? `Analyzed again and started fresh. The old project is in ${archived}.` : "Analyzed again and started fresh from the recommendations.") + gone);
+  status((archived ? `Analyzed again and started fresh with new recommendations. The old project is in ${archived}.` : "Analyzed again and started fresh with new recommendations.") + gone);
   return true;
 }
 function renderProjectInfo() {
@@ -341,14 +351,25 @@ function zoomAll() {
   if (!S.a) return;
   S.view = [0, S.a.duration]; drawWave();
 }
+const recordingUrl = () => `/api/recording?path=${encodeURIComponent(S.path)}`;
+// A recording just opened: the player holds all of it, so Play (or Space) plays it from the start. A format the
+// browser can't stream leaves the player empty; double-click still plays a minute of it (see playFrom).
+function loadOriginal() {
+  const pl = $("#player");
+  pl.pause(); S.ab = null; S.active = -1; S.clip = { a: 0, b: S.a.duration };
+  S.preloading = recordingUrl();
+  pl.addEventListener("loadedmetadata", () => { S.preloading = null; }, { once: true });
+  pl.src = S.preloading;
+}
 // Double-click on the waveform: the original plays from there to the end (streamed, so a long recording doesn't
 // fill memory), also while a variant was playing.
 function playFrom(t) {
   const pl = $("#player");
   S.ab = null; S.active = -1; renderVariants();
   S.clip = { a: 0, b: S.a.duration };   // the playhead and markers use RAW time = currentTime
-  const url = `/api/recording?path=${encodeURIComponent(S.path)}`;
-  const go = () => { pl.currentTime = t; play(pl); };
+  const url = recordingUrl();
+  S.preloading = null;
+  const go = () => { if (pl.getAttribute("src") !== url) return; pl.currentTime = t; play(pl); };   // not the clip played instead
   if (pl.getAttribute("src") === url && pl.readyState >= 1) go();
   else {
     pl.addEventListener("loadedmetadata", go, { once: true });
@@ -414,6 +435,7 @@ function setupWave() {
   pl.addEventListener("play", renderVariants); pl.addEventListener("pause", renderVariants);
   pl.addEventListener("error", () => {   // say so instead of failing silently
     if (!pl.getAttribute("src")) return;
+    if (S.preloading && pl.getAttribute("src") === S.preloading) { S.preloading = null; pl.removeAttribute("src"); renderVariants(); return; }
     const what = S.active >= 0 && S.variants[S.active] ? (S.variants[S.active].original ? "the original" : `variant ${S.variants[S.active].label}`) : "this clip";
     status(`Couldn't load ${what} (the server returned an error). If you just updated Hallnotes, restart hallnotes serve and reload the page.`);
   });
@@ -426,7 +448,7 @@ function updateSel() {
   ["#mk-start", "#mk-end", "#mk-duck"].forEach((b) => $(b).disabled = !S.a);
   $("#selinfo").classList.toggle("nums", on);
   $("#selinfo").textContent = on ? `Selection ${fmt(S.sel[0])} – ${fmt(S.sel[1])} (${(S.sel[1] - S.sel[0]).toFixed(2)} s, RAW time)`
-    : "Drag to select. Double-click to play from there. Click a marker to hear a noise candidate. Scroll to zoom, Shift+scroll or drag the bar below to move; Zoom out (or double-click the bar) to see it all.";
+    : "Press Play below to hear the whole recording, or double-click the waveform to play from that point. Drag to select. Click a marker to hear a noise candidate. Scroll to zoom, Shift+scroll or drag the bar below to move; Zoom out (or double-click the bar) to see it all.";
 }
 function drawWave() {
   const cv = W.cv, ctx = W.ctx, dpr = window.devicePixelRatio || 1;
@@ -435,6 +457,7 @@ function drawWave() {
   ctx.clearRect(0, 0, w, H);
   updateScroll();
   if (!S.a) return;
+  renderLegend();
   const [v0, v1] = S.view, t2x = (t) => ((t - v0) / (v1 - v0)) * w;
   const band = (a, b, col, y0 = 0, y1 = H) => { const x0 = t2x(a), x1 = t2x(b); if (x1 < 0 || x0 > w) return; ctx.fillStyle = col; ctx.fillRect(x0, y0, Math.max(1, x1 - x0), y1 - y0); };
   const c = S.cfg, A = S.a;
@@ -485,6 +508,24 @@ function drawWave() {
   ctx.fillStyle = C.muted; ctx.font = `10px ${C.sans}`;
   const span = v1 - v0, ticks = [1, 2, 5, 10, 15, 30, 60, 120].find((s) => span / s < 12) || 300;
   for (let t = Math.ceil(v0 / ticks) * ticks; t < v1; t += ticks) { const x = t2x(t); ctx.fillRect(x, H - 4, 1, 4); ctx.fillText(fmt(t).replace(/\.\d+$/, ""), x + 3, H - 5); }
+}
+
+// The colour key, with only what this recording's waveform has.
+const LEGEND = [
+  ["music", "music", (c) => c.music], ["app", "applause", (c, A) => (A.applause || []).length],
+  ["noise", "noise region", (c) => c.noise_region], ["rep", "repair", (c) => (c.repairs || []).length],
+  ["cand", "candidate", (c, A) => (A.noise_candidates || []).some((n) => !isFalse(n) && !hasRepair(n))],
+  ["fixed", "repair added", (c, A) => (A.noise_candidates || []).some((n) => !isFalse(n) && hasRepair(n))],
+  ["false", "false positive", (c, A) => (A.noise_candidates || []).some(isFalse)],
+  ["trim", "cut", (c) => effTrim(c)], ["line open", "opening ends", (c) => c.opening],
+  ["line duck", "applause duck", (c) => c.duck], ["line fade", "fade-out", (c) => c.fade_out],
+];
+function renderLegend() {
+  const on = LEGEND.filter(([, , has]) => has(S.cfg, S.a)), key = on.map(([k]) => k).join();
+  const el = $("#legend");
+  if (el.dataset.key === key) return;   // drawWave runs on every frame while playing
+  el.dataset.key = key;
+  el.replaceChildren(...on.map(([k, label]) => h("span", {}, h("i", { class: `lg ${k}` }), label)));
 }
 
 // Detailed waveform for a zoomed-in view: the overview has 4000 points for the whole file, too coarse to see
@@ -584,20 +625,31 @@ const REC_GROUPS = [
   ["warn", "Check first", "Problems found in the file. Look into these before mastering."],
   ["suggest", "Suggested settings", "From the measurements, and applied to a new project. Turn off any you don't want."],
   ["option", "Detected times to check", "Where the analysis thinks the music starts and ends and the applause starts. " +
-    "Not applied until you choose: zoom in, listen, then apply, or set them yourself under the waveform."],
+    "Not applied until you choose: play them, then apply, or set them yourself under the waveform."],
   ["info", "Notes", "What was measured, and why something isn't suggested."],
 ];
 function zoomAround(a, b = a) {
   const pad = Math.max(3, (b - a) * 0.25);
   setView(Math.max(0, a - pad), Math.min(S.a.duration, b + pad));
 }
-// Buttons that show a detected time on the waveform.
-function zoomButtons(r) {
-  const v = r.value, zb = (label, a, b) => h("button", { class: "small quiet", title: "Show it on the waveform", onclick: () => zoomAround(a, b) }, label);
+// Play a few seconds around a detected time, with the time before and after it. One level for every card: master
+// level, or as near as the file's loudest peak allows, so quiet first notes are heard and applause doesn't clip.
+function playAround(t, before, after, what) {
+  const a = Math.max(0, t - before), b = Math.min(S.a.duration, t + after);
+  playClip(a, b, Math.min(gainToMaster(), -(S.a.peak_dbfs ?? 0)));
+  status(`Playing ${fmt(a)} – ${fmt(b)}. The detected ${what} is ${(t - a).toFixed(1)} s in, at ${fmt(t)}.`, false, $("#sel-status"));
+}
+// Buttons that play a detected time or show it on the waveform.
+function timeButtons(r) {
+  const v = r.value, D = S.a.duration;
   if (!Array.isArray(v)) return [];
-  if (r.setting === "music") return [zb("Zoom start", v[0]), zb("Zoom end", v[1])];
-  if (r.setting === "duck") return [zb("Zoom", v[1])];
-  if (r.setting === "fade_out") return [zb("Zoom", v[0], v[1] ?? S.a.duration)];
+  const zb = (label, a, b) => h("button", { class: "small quiet", title: "Show it on the waveform", onclick: () => zoomAround(a, b) }, label);
+  const pb = (label, t, before, after, what) => h("button", { class: "small", title: `Play the original from ${before} s before the ${what} to ${after} s after it`,
+    onclick: () => playAround(t, before, after, what) }, label);
+  if (r.setting === "music") return [pb("Play start", v[0], 1, 3, "music start"), zb("Zoom start", v[0]),
+    pb("Play end", v[1] ?? D, 3, 1.5, "music end"), zb("Zoom end", v[1] ?? D)];
+  if (r.setting === "duck") return [pb("Play", v[1], 2, 2, "applause start"), zb("Zoom", v[1])];
+  if (r.setting === "fade_out") return [zb("Zoom", v[0], v[1] ?? D)];
   return [];
 }
 // A card's state comes from Settings, not from what was clicked: "applied" when Settings has the
@@ -627,7 +679,6 @@ function recCard(r) {
         h("span", { class: "yours-val" }, `you: ${valStr(S.cfg[r.setting] ?? null, r.setting)}`));
     } else acts.push(h("span", { class: "val" }, valStr(r.value, r.setting)));
     if (applied) acts.push(h("span", { class: "state" }, "Applied"));
-    if (r.level === "option") acts.push(...zoomButtons(r));
     if (r.setting === "target_lufs" && st !== "yours") acts.push(h("span", { class: "muted small-note" }, "always on; change the target in Settings"));
     else if (st === "yours") acts.push(h("button", { class: "small", title: "Replace your value with the suggested one",
       onclick: () => { apply(r); refresh(); } }, "Use suggested"));
@@ -639,9 +690,10 @@ function recCard(r) {
     }
   }
   const title = r.setting ? NAMES[r.setting] || r.setting : r.level === "warn" ? "Check" : "Note";
+  const times = r.level === "info" ? [] : timeButtons(r);
   return h("div", { class: `rec ${r.level} ${applied ? "applied" : st === "yours" ? "yours" : ""}` },
     h("div", { class: "head" }, h("span", { class: "what" }, title), acts.length ? h("span", { class: "acts" }, ...acts) : null),
-    h("p", {}, r.reason), setNote(r, st));
+    h("p", {}, r.reason), times.length ? h("div", { class: "row times" }, ...times) : null, setNote(r, st));
 }
 // On a card whose button would change a setting the piece's sound profile controls: say that it switches to Custom.
 function setNote(r, st) {
@@ -666,7 +718,7 @@ function renderRecs() {
         off.length ? h("button", { class: "small", title: "Applies the suggested settings you turned off. Values you changed yourself and detected times aren't touched.",
           onclick: () => { off.forEach(apply); refresh(); } }, `Reapply suggested settings (${off.length})`) : null));
     } else head.push(h("p", { class: "muted rec-about" }, about));
-    el.append(h("section", { class: "rec-group" }, ...head, ...rs.map(recCard)));
+    el.append(h("section", { class: `rec-group ${level}` }, ...head, ...rs.map(recCard)));
   }
 }
 // What each setting is when its effect is switched off. Loudness has no off state.
@@ -996,14 +1048,62 @@ function customizeSound() {
   status("Custom now starts from these values. Change what you like; the presets stay as they are.");
 }
 
-// Compare profiles: one variant of the selection per sound profile, to switch between while playing.
+const hasCustomSound = () => !!(S.sound && (S.sound.custom || (S.sound.set === "custom" && soundOf(S.cfg))));
+function availableCompareProfiles() {
+  const out = [];
+  if (hasCustomSound()) out.push({ id: "custom", label: "Custom" });
+  for (const [id, p] of presetList()) out.push({ id, label: p.label });
+  return out;
+}
+function chosenCompareIds() {
+  const avail = availableCompareProfiles().map((x) => x.id);
+  if (!S.compareProfiles) return avail;
+  const want = new Set(S.compareProfiles);
+  return avail.filter((id) => want.has(id));
+}
+function openCompareDialog() {
+  if (!previewRange()) return;   // nothing is added until Render, so Cancel leaves the variants as they were
+  const dlg = $("#compare-dlg"), avail = availableCompareProfiles(), selected = new Set(chosenCompareIds());
+  const boxes = avail.map(({ id, label }) => {
+    const cb = h("input", { type: "checkbox", value: id, checked: selected.has(id) });
+    return { id, cb, row: h("div", { class: "row" }, h("label", { class: "chk" }, cb, label)) };
+  });
+  const renderBtn = h("button", { type: "button", class: "primary", onclick: async () => {
+    // all ticked is saved as no choice, so profiles made later are included too
+    S.compareProfiles = boxes.every((b) => b.cb.checked) ? null : boxes.filter((b) => b.cb.checked).map((b) => b.id);
+    markDirty(); dlg.close();
+    await compareSets();
+  } }, "Render selected");
+  const sync = () => { renderBtn.disabled = !boxes.some((b) => b.cb.checked); };
+  boxes.forEach((b) => b.cb.addEventListener("change", sync));
+  sync();
+  dlg.replaceChildren(
+    h("div", { class: "prefs-head" },
+      h("button", { type: "button", class: "dlg-close", "aria-label": "Close compare profiles", title: "Close (Esc)", onclick: () => dlg.close() }, "×"),
+      h("h2", {}, "Compare profiles"),
+      h("p", { class: "muted" }, "Choose which profiles to render for this selection. Your choice is remembered in this project.")),
+    h("div", { style: "margin:10px 0;" }, ...boxes.map((b) => b.row)),
+    h("div", { class: "row", style: "margin-top:14px;" },
+      renderBtn,
+      h("button", { type: "button", class: "quiet", onclick: () => { boxes.forEach((b) => { b.cb.checked = true; }); sync(); } }, "All"),
+      h("button", { type: "button", class: "quiet", onclick: () => { boxes.forEach((b) => { b.cb.checked = false; }); sync(); } }, "None"),
+      h("button", { type: "button", class: "quiet", onclick: () => dlg.close() }, "Cancel"))
+  );
+  dlg.showModal();
+}
+
+// Compare profiles: one variant of the selection per chosen sound profile, to switch between while playing.
 async function compareSets() {
   const ex = previewExcerpt();
   if (!ex) return;
-  const sets = presetList(), mine = S.sound && (S.sound.custom || (S.sound.set === "custom" && soundOf(S.cfg)));
+  const chosen = new Set(chosenCompareIds());
+  const mine = chosen.has("custom") && S.sound && (S.sound.custom || (S.sound.set === "custom" && soundOf(S.cfg)));
+  const sets = presetList().filter(([id]) => chosen.has(id));
   const custom = !!mine;
+  if (!custom && !sets.length) return;
   let n = 0;
-  await busy(`Rendering ${sets.length + (custom ? 1 : 0)} profiles…`, async () => {
+  const total = sets.length + (custom ? 1 : 0);
+  await busy(`Rendering ${total} profile${total === 1 ? "" : "s"}…`, async () => {
     if (custom) {   // the piece's own (custom) sound first, to hear it against the sets
       status(`Rendering your Custom settings…`, true, $("#sel-status"));
       await renderVariant(ex, withSet(S.cfg, mine), "Custom", "custom");
@@ -1017,7 +1117,8 @@ async function compareSets() {
     await saveProject(true);
   }, { where: "#sel-status", button: "#btn-compare" });
   const loud = sets.some(([, p]) => p.prefs.target_lufs != null && p.prefs.target_lufs !== (S.cfg.target_lufs ?? -19));
-  status(`Rendered ${sets.length} profiles${custom ? " and your Custom settings" : ""}. Click one while playing to switch at the same moment.` +
+  const what = [sets.length ? `${sets.length} profile${sets.length === 1 ? "" : "s"}` : "", custom ? "your Custom settings" : ""].filter(Boolean).join(" and ");
+  status(`Rendered ${what}. Click one while playing to switch at the same moment.` +
     (loud ? " Profiles with a different loudness target play at that level: louder tends to sound better, so listen past it." : ""),
     false, $("#sel-status"));
 }
@@ -1345,14 +1446,20 @@ function summary(c) {
     `${c.target_lufs} LUFS`, `${(c.repairs || []).filter((r) => r.enabled !== false).length} repairs`].filter(Boolean).join(" · ");
 }
 // The selection, limited to the part in the master (a trimmed head or tail isn't rendered, and the original must
-// match the variant), with its excerpt shown. null (with a message) if too little of it is in the master.
-function previewExcerpt() {
+// match the variant). null (with a message) if too little of it is in the master. Changes nothing.
+function previewRange() {
   const tr = effTrim(S.cfg) || [], t0 = tr[0] || 0, t1 = tr[1] || S.a.duration;
   const ex = [Math.max(S.sel[0], t0), Math.min(S.sel[1], t1)].map(r2);
   if (ex[1] - ex[0] < 0.2) {
     status(`The selection is outside the master, which runs from ${fmt(t0)} to ${fmt(t1)} (it starts just before the music span). Select a passage inside it.`, false, $("#sel-status"));
     return null;
   }
+  return ex;
+}
+// The same, selected and with its excerpt shown (added if it's new).
+function previewExcerpt() {
+  const ex = previewRange();
+  if (!ex) return null;
   if (ex[0] !== r2(S.sel[0]) || ex[1] !== r2(S.sel[1])) { S.sel = ex.slice(); updateSel(); drawWave(); }
   let i = S.excerpts.findIndex((e) => e.excerpt[0] === ex[0] && e.excerpt[1] === ex[1]);
   if (i < 0) { S.excerpts.push({ excerpt: ex, items: [] }); i = S.excerpts.length - 1; }
@@ -1381,8 +1488,26 @@ async function renderPreview() {
     await saveProject(true);
   }, { where: "#sel-status", button: "#btn-preview" });
 }
+// The whole original, first in the list: what the player holds when a recording opens, and the way back to it. It has
+// no letter: O is the excerpt's original, level-matched to the variants. This one plays at its own level.
+const holdsWhole = () => S.active < 0 && $("#player").getAttribute("src") === recordingUrl();
+function playWhole(fromStart) {
+  const pl = $("#player");
+  if (holdsWhole() && !fromStart) { pl.paused ? play(pl) : pl.pause(); return; }
+  playFrom(fromStart || pl.ended ? 0 : rawPlayTime() || 0);   // from a variant, carry on at the same moment
+}
+function wholeRow() {
+  const on = holdsWhole(), now = on && !$("#player").paused;
+  return h("div", { class: `variant ${on ? "on" : ""} ${now ? "playing" : ""}`, onclick: (e) => playWhole(e.shiftKey),
+      title: "The recording as it is. Shift-click: play from the start." },
+    h("button", { class: "play", "aria-label": `${now ? "Pause" : "Play"} the whole original recording`,
+      onclick: (e) => { e.stopPropagation(); playWhole(e.shiftKey); } }, now ? "Pause" : "Play"),
+    h("div", { class: "tag" }), h("div", {}, `Whole original recording, 0:00 – ${fmt(S.a.duration).replace(/\.\d+$/, "")}`),
+    h("div", { class: "met" }, S.variants.length ? "not level-matched" : ""), h("span"));
+}
 function renderVariants() {
   const el = $("#variants"); el.innerHTML = "";
+  if (S.a) el.append(wholeRow());
   if (!S.variants.length) { el.append(h("p", { class: "muted" }, "Select a passage on the waveform and click Render preview of selection. The original, level-matched, is added so you can compare.")); return; }
   const pl = $("#player"), playing = !pl.paused && S.active >= 0;
   const cur = S.excerpts.findIndex((e) => e.items === S.variants);
@@ -1505,6 +1630,7 @@ function selectVariant(i, fromStart = false, forcePlay = false) {
   renderVariants();
 }
 window.addEventListener("keydown", (e) => {
+  if (document.querySelector("dialog[open]")) return;   // reading the guide: S, E and D must not move the markers
   if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") return;
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a" && S.a) { e.preventDefault(); selectAll(); return; }
   const n = /^Digit[1-9]$/.test(e.code) ? parseInt(e.code.slice(5), 10) : NaN;   // Shift+1 types "!", so use the key's code
@@ -1548,6 +1674,88 @@ async function exportFull() {
     await saveProject(true);
     status("Exported to the hallnotes folder; nothing next to the recording was changed.", false, $("#export-status"));
   }, { where: "#export-status", button: "#btn-export" });
+}
+
+// ---------- steps, first screen and guide ----------
+// The steps are a reference: each goes to its part of the page. Nothing is ticked or tracked.
+const STEPS = [
+  ["Analyze", "Choose a recording at the top and measure it.", () => (S.tab !== "recs" && showTab("recs"), point("#tab-recs"))],
+  ["Check start and end", "Listen to where the music starts and ends. Apply the detected times or set your own.", () => {
+    showTab("recs");
+    // the detected times while any is waiting for a choice, else the buttons that set them by hand
+    point(S.recs.some((r) => r.level === "option" && recState(r) === "off") ? ".rec-group.option" : ".mark-actions");
+  }],
+  ["Fix noises", "Optional. Play the likely coughs and clicks, and repair what bothers you.", () => { showTab("noises"); point("#tab-noises"); }],
+  ["Preview", "Select a passage, render it and compare it with the original.", () => point("#btn-preview")],
+  ["Export", "Choose the files you want and render the whole piece.", () => point(".formats")],
+];
+// Bring a part of the page into view and outline it for a moment.
+function point(sel) {
+  const el = $(sel);
+  el.scrollIntoView({ block: "nearest" });
+  el.classList.remove("pointed"); void el.offsetWidth; el.classList.add("pointed");   // restart the outline
+  setTimeout(() => el.classList.remove("pointed"), 1600);
+}
+function goStep(go) {
+  if (S.a) return go();
+  point($("#file").value ? "#analyze" : "#file");
+  $($("#file").value ? "#analyze" : "#file").focus();
+  status($("#file").value ? "Click Analyze first." : "Choose a recording first, then click Analyze.");
+}
+function renderSteps() {
+  const el = $("#steps");
+  el.hidden = !!S.ui.hide_steps;
+  el.replaceChildren(
+    h("ol", {}, ...STEPS.map(([name, about, go], i) => h("li", {}, h("button", { type: "button", onclick: () => goStep(go) },
+      h("span", { class: "step-name" }, `${i + 1}. ${name}`), h("span", { class: "step-about" }, about))))),
+    h("button", { type: "button", class: "quiet small", title: "Hide the steps for every recording. Help can show them again.",
+      onclick: () => setSteps(false) }, "Hide"));
+}
+async function setSteps(show) {
+  S.ui.hide_steps = !show; renderSteps();
+  try {
+    S.ui = await api("/api/ui", { hide_steps: !show }, "PUT");
+    status(show ? "The steps are shown again." : "Steps hidden. To show them again, open Help.");
+  } catch (e) { status("Couldn't remember that for next time: " + e.message); }
+}
+// Before a recording is open: a short welcome instead of empty panels.
+function renderWelcome(count) {
+  const el = $("#welcome");
+  el.replaceChildren(
+    h("h1", {}, "Clean up and master a live recording"),
+    h("p", {}, "Hallnotes measures your recording and suggests settings for it. You listen, change what you like, and export finished files. " +
+      "You don't need to have mastered anything before."),
+    count ? h("p", {}, "To start, choose a recording at the top and click Analyze.")
+      : h("p", {}, `There are no recordings in ${S.root} yet. Add a WAV, FLAC, AIFF, MP3 or OGG file there and reload, or use another folder: ` +
+          "in the Mac app, choose Hallnotes > Choose Recordings Folder…; from the command line, start Hallnotes with --root."),
+    h("p", { class: "muted" }, "Your recording is never changed or uploaded. Everything Hallnotes makes goes in a hallnotes folder next to it."),
+    h("div", { class: "row" },
+      count ? h("button", { class: "primary", onclick: () => {
+        $("#file").focus();
+        try { $("#file").showPicker(); } catch (e) { point("#file"); }   // older WebKit can't open a menu from a script
+      } }, "Choose a recording") : null,
+      h("button", { onclick: () => openHelp() }, "Read the guide")));
+  el.hidden = !!S.a;
+}
+function showWork() { $("#welcome").hidden = true; $("main").hidden = false; }
+// The guide (guide.html) in a dialog over the page. Also opened from the Mac app's Help menu (desktop.py).
+async function openHelp() {
+  const dlg = $("#help-dlg");
+  if (dlg.open || document.querySelector("dialog[open]")) return;   // don't cover unsaved values in Defaults
+  if (!dlg.childElementCount) {
+    try {
+      const r = await fetch("guide.html");
+      if (!r.ok) throw new Error(r.statusText);
+      dlg.innerHTML = await r.text();
+    } catch (e) { status("Couldn't open the guide: " + e.message); return; }
+    dlg.querySelector(".dlg-close").onclick = () => dlg.close();
+    dlg.querySelector("#guide-steps").onclick = () => { dlg.close(); setSteps(!!S.ui.hide_steps); };
+    dlg.querySelectorAll("a[href^='#']").forEach((a) => a.onclick = (e) => {
+      e.preventDefault(); dlg.querySelector(a.getAttribute("href")).scrollIntoView();
+    });
+  }
+  dlg.querySelector("#guide-steps").textContent = S.ui.hide_steps ? "Show the steps at the top" : "Hide the steps at the top";
+  if (!dlg.open) dlg.showModal();
 }
 
 init().catch((e) => status("Could not start: " + e.message));
