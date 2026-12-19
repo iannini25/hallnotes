@@ -237,8 +237,8 @@ controls says so, since applying it switches the piece to Custom.
 | Natural, no additions | No reverb, air or widening, light room reduction: auditions, archival, a hall that already sounds right. |
 | Louder for streaming | -14 LUFS with a slow downward ride, so loud passages need less limiting and quiet ones keep their level. |
 
-**Comparing them:** select a passage and click **Compare profiles** to render it once with every profile, and with
-your Custom values if the piece has them. Each variant is labelled with its profile; click between them while
+**Comparing them:** select a passage, click **Compare profiles** and tick the profiles to render it with (Custom too,
+if the piece has Custom values). The project remembers your choice; until you make one, all are ticked. Each variant is labelled with its profile; click between them while
 playing. Profiles with a different loudness target play at that level, and louder tends to sound better, so listen
 past it. **Use this sound** on a variant switches the piece to that profile.
 

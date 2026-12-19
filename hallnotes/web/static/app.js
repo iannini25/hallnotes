@@ -1062,14 +1062,15 @@ function chosenCompareIds() {
   return avail.filter((id) => want.has(id));
 }
 function openCompareDialog() {
-  if (!previewExcerpt()) return;
+  if (!previewRange()) return;   // nothing is added until Render, so Cancel leaves the variants as they were
   const dlg = $("#compare-dlg"), avail = availableCompareProfiles(), selected = new Set(chosenCompareIds());
   const boxes = avail.map(({ id, label }) => {
     const cb = h("input", { type: "checkbox", value: id, checked: selected.has(id) });
-    return { id, cb, row: h("label", { class: "inline", style: "display:flex;gap:8px;align-items:center;margin:6px 0;" }, cb, label) };
+    return { id, cb, row: h("div", { class: "row" }, h("label", { class: "chk" }, cb, label)) };
   });
   const renderBtn = h("button", { type: "button", class: "primary", onclick: async () => {
-    S.compareProfiles = boxes.filter((b) => b.cb.checked).map((b) => b.id);
+    // all ticked is saved as no choice, so profiles made later are included too
+    S.compareProfiles = boxes.every((b) => b.cb.checked) ? null : boxes.filter((b) => b.cb.checked).map((b) => b.id);
     markDirty(); dlg.close();
     await compareSets();
   } }, "Render selected");
@@ -1082,7 +1083,7 @@ function openCompareDialog() {
       h("h2", {}, "Compare profiles"),
       h("p", { class: "muted" }, "Choose which profiles to render for this selection. Your choice is remembered in this project.")),
     h("div", { style: "margin:10px 0;" }, ...boxes.map((b) => b.row)),
-    h("div", { class: "inline", style: "gap:8px;margin-top:14px;" },
+    h("div", { class: "row", style: "margin-top:14px;" },
       renderBtn,
       h("button", { type: "button", class: "quiet", onclick: () => { boxes.forEach((b) => { b.cb.checked = true; }); sync(); } }, "All"),
       h("button", { type: "button", class: "quiet", onclick: () => { boxes.forEach((b) => { b.cb.checked = false; }); sync(); } }, "None"),
@@ -1101,7 +1102,8 @@ async function compareSets() {
   const custom = !!mine;
   if (!custom && !sets.length) return;
   let n = 0;
-  await busy(`Rendering ${sets.length + (custom ? 1 : 0)} profiles…`, async () => {
+  const total = sets.length + (custom ? 1 : 0);
+  await busy(`Rendering ${total} profile${total === 1 ? "" : "s"}…`, async () => {
     if (custom) {   // the piece's own (custom) sound first, to hear it against the sets
       status(`Rendering your Custom settings…`, true, $("#sel-status"));
       await renderVariant(ex, withSet(S.cfg, mine), "Custom", "custom");
@@ -1115,7 +1117,8 @@ async function compareSets() {
     await saveProject(true);
   }, { where: "#sel-status", button: "#btn-compare" });
   const loud = sets.some(([, p]) => p.prefs.target_lufs != null && p.prefs.target_lufs !== (S.cfg.target_lufs ?? -19));
-  status(`Rendered ${sets.length} profile${sets.length === 1 ? "" : "s"}${custom ? " and your Custom settings" : ""}. Click one while playing to switch at the same moment.` +
+  const what = [sets.length ? `${sets.length} profile${sets.length === 1 ? "" : "s"}` : "", custom ? "your Custom settings" : ""].filter(Boolean).join(" and ");
+  status(`Rendered ${what}. Click one while playing to switch at the same moment.` +
     (loud ? " Profiles with a different loudness target play at that level: louder tends to sound better, so listen past it." : ""),
     false, $("#sel-status"));
 }
@@ -1443,14 +1446,20 @@ function summary(c) {
     `${c.target_lufs} LUFS`, `${(c.repairs || []).filter((r) => r.enabled !== false).length} repairs`].filter(Boolean).join(" · ");
 }
 // The selection, limited to the part in the master (a trimmed head or tail isn't rendered, and the original must
-// match the variant), with its excerpt shown. null (with a message) if too little of it is in the master.
-function previewExcerpt() {
+// match the variant). null (with a message) if too little of it is in the master. Changes nothing.
+function previewRange() {
   const tr = effTrim(S.cfg) || [], t0 = tr[0] || 0, t1 = tr[1] || S.a.duration;
   const ex = [Math.max(S.sel[0], t0), Math.min(S.sel[1], t1)].map(r2);
   if (ex[1] - ex[0] < 0.2) {
     status(`The selection is outside the master, which runs from ${fmt(t0)} to ${fmt(t1)} (it starts just before the music span). Select a passage inside it.`, false, $("#sel-status"));
     return null;
   }
+  return ex;
+}
+// The same, selected and with its excerpt shown (added if it's new).
+function previewExcerpt() {
+  const ex = previewRange();
+  if (!ex) return null;
   if (ex[0] !== r2(S.sel[0]) || ex[1] !== r2(S.sel[1])) { S.sel = ex.slice(); updateSel(); drawWave(); }
   let i = S.excerpts.findIndex((e) => e.excerpt[0] === ex[0] && e.excerpt[1] === ex[1]);
   if (i < 0) { S.excerpts.push({ excerpt: ex, items: [] }); i = S.excerpts.length - 1; }
