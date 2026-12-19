@@ -182,6 +182,8 @@ set `HALLNOTES_SIGN_IDENTITY` (see `packaging/build_mac.sh`). The tests also run
   audible: the repair reaches 0.2 s further each side and pulls the whole region down to the quieter side
   around it (a note that starts or stops under the noise can be lowered too). The cough preset follows a
   cough's tail past the end you marked, and fills with room sound from the quieter side.
+- **Drag to adjust.** Drag either edge of a repair or of the noise sample on the waveform to change its start or end.
+  For a short repair, click **Zoom** first: its edges can be dragged once they are far enough apart on screen.
 - **Repairs you can hear and measure.** **Before** and **After** play 3 seconds around the noise at master
   level, with and without the repair, and keep your place when you switch. Only the repair runs, on those
   seconds, so it plays at once. **Verify** shows band envelopes before and after: bands the noise hit should
